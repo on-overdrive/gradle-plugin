@@ -1,0 +1,461 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.util.regex.Pattern
+import org.gradle.util.GradleVersion
+
+class Versions {
+    static final List<String> LEVELS = ['patch', 'minor', 'major']
+
+    static List<BigInteger> numbers(String version) {
+        version.replaceFirst(/\+.*$/, '').findAll(/\d+/).collect { it as BigInteger }
+    }
+
+    static int compare(String left, String right) {
+        def a = numbers(left)
+        def b = numbers(right)
+        for (int i = 0; i < Math.max(a.size(), b.size()); i++) {
+            int order = (i < a.size() ? a[i] : 0G) <=> (i < b.size() ? b[i] : 0G)
+            if (order != 0) {
+                return order
+            }
+        }
+        return 0
+    }
+
+    static String change(String from, String to) {
+        def a = numbers(from)
+        def b = numbers(to)
+        if ((a[0] ?: 0G) != (b[0] ?: 0G)) {
+            return 'major'
+        }
+        return (a[1] ?: 0G) != (b[1] ?: 0G) ? 'minor' : 'patch'
+    }
+
+    static String suffix(String version) {
+        version.replaceFirst(/^v?[\d.]+/, '').toLowerCase()
+    }
+
+    static boolean isStable(String version) {
+        version ==~ /[0-9,.v-]+(-r)?/ || version ==~ /(?i).*[.-](RELEASE|FINAL|GA)/
+    }
+
+    // A variant such as 33.0.0-jre only moves to the same variant; a pre-release moves to a stable version.
+    static boolean accepts(String current, String candidate, String level) {
+        boolean preRelease = current ==~ /(?i).*(alpha|beta|snapshot|[.-]m\d|rc|[.-]cr\d|feat|fix|study|pr\d|dev).*/
+        boolean sameVariant = !preRelease && suffix(current) && suffix(current) == suffix(candidate)
+        boolean variantLost = !preRelease && !isStable(current) && !sameVariant
+        if (variantLost || !(sameVariant || isStable(candidate))) {
+            return false
+        }
+        // Some old artifacts, such as commons-io 20030203.000550, are dated and sort above everything.
+        if (numbers(candidate)[0] >= 10000G && numbers(current)[0] < 10000G) {
+            return false
+        }
+        return LEVELS.indexOf(change(current, candidate)) <= LEVELS.indexOf(level)
+    }
+}
+
+class BuildFiles {
+    static final String VERSION = /v?\d[\w.+-]*/
+    static final String REFERENCE = /\$\{?[\w.]+\}?/
+    static final Pattern FROZEN = ~/(?iu)(ne pas mettre [aà] jour|do not update)/
+
+    final File root
+    final Map<File, String> texts = [:]
+    final List<Map> declarations = []
+    final List<Map> skipped = []
+
+    BuildFiles(File root) {
+        this.root = root
+        collect(root)
+        texts.each { file, text ->
+            if (file.name.endsWith('.toml')) {
+                readCatalog(file, text)
+            } else if (!file.name.endsWith('.properties')) {
+                readScript(file, text)
+            }
+        }
+    }
+
+    private void collect(File directory) {
+        directory.listFiles()?.sort()?.each { file ->
+            if (file.directory) {
+                boolean ignored = file.name.startsWith('.') || file.name in ['build', 'node_modules', 'src', 'out']
+                if (!ignored) {
+                    collect(file)
+                }
+            } else if (file.name ==~ /.*\.gradle(\.kts)?|gradle\.properties|.*\.versions\.toml/) {
+                texts[file] = file.getText('UTF-8')
+            }
+        }
+    }
+
+    String path(File file) {
+        root.toPath().relativize(file.toPath()).toString().replace('\\', '/')
+    }
+
+    private static String lineAt(String text, int offset) {
+        int start = text.lastIndexOf('\n', offset - 1) + 1
+        int end = text.indexOf('\n', offset)
+        text.substring(start, end < 0 ? text.length() : end)
+    }
+
+    private static boolean isComment(String line) {
+        line.trim() ==~ /(\/\/|\*|\/\*|#).*/
+    }
+
+    private static boolean isFrozen(String text, int offset) {
+        if (FROZEN.matcher(lineAt(text, offset)).find()) {
+            return true
+        }
+        int start = text.lastIndexOf('\n', offset - 1)
+        if (start <= 0) {
+            return false
+        }
+        String above = lineAt(text, start)
+        return isComment(above) && FROZEN.matcher(above).find()
+    }
+
+    private void declare(String kind, String module, File file, int offset, String version, String via = null, boolean frozen = false) {
+        def text = texts[file]
+        frozen = frozen || isFrozen(text, offset)
+        if (frozen) {
+            skipped << [module: module, current: version, reason: "frozen by a comment in ${path(file)}".toString()]
+        }
+        declarations << [frozen: frozen, kind: kind, module: module, file: file, offset: offset, current: version, via: via,
+            line: text.substring(0, offset).count('\n') + 1]
+    }
+
+    private void declareReference(String kind, String module, File file, int offset, String reference) {
+        boolean frozen = isFrozen(texts[file], offset)
+        String name = (reference =~ /[\w.]+/)[0].tokenize('.').last()
+        def found = definitions(name, file) ?: texts.keySet().findAll { it != file }.collectMany { definitions(name, it) }
+        if (!found) {
+            skipped << [module: module, current: reference, reason: "the value of ${name} was not found".toString()]
+            return
+        }
+        found.each { declare(kind, module, it.file, it.offset, it.version, name, frozen) }
+    }
+
+    private List<Map> definitions(String name, File file) {
+        String quoted = Pattern.quote(name)
+        def pattern = file.name.endsWith('.properties') ?
+                ~/(?m)^[ \t]*${quoted}[ \t]*[=:][ \t]*(${VERSION})[ \t]*\r?$/ :
+                ~/(?<![\w.])(?:ext\.|extra\.)?(?:extra\[)?["']?${quoted}["']?\]?\s*(?:=|:|,|by\s+extra\()\s*["'](${VERSION})["']/
+        def matcher = pattern.matcher(texts[file])
+        def found = []
+        while (matcher.find()) {
+            if (!isComment(lineAt(texts[file], matcher.start(1)))) {
+                found << [file: file, offset: matcher.start(1), version: matcher.group(1)]
+            }
+        }
+        return found
+    }
+
+    private void each(File file, String text, String pattern, Closure action) {
+        def matcher = Pattern.compile(pattern).matcher(text)
+        while (matcher.find()) {
+            if (!isComment(lineAt(text, matcher.start()))) {
+                action(matcher)
+            }
+        }
+    }
+
+    private void readScript(File file, String text) {
+        def add = { String kind, String module, matcher, int group ->
+            String version = matcher.group(group)
+            if (version ==~ VERSION) {
+                declare(kind, module, file, matcher.start(group), version)
+            } else {
+                declareReference(kind, module, file, matcher.start(group), version)
+            }
+        }
+        each(file, text, /["']([\w.-]+):([\w.-]+):(${VERSION}|${REFERENCE})(?:[:@][\w.-]+)?["']/) {
+            add('dependency', "${it.group(1)}:${it.group(2)}".toString(), it, 3)
+        }
+        each(file, text, /group\s*[:=]\s*["']([\w.-]+)["']\s*,\s*name\s*[:=]\s*["']([\w.-]+)["']\s*,\s*version\s*[:=]\s*["']?(${VERSION}|${REFERENCE}|[A-Za-z][\w.]*)/) {
+            add('dependency', "${it.group(1)}:${it.group(2)}".toString(), it, 3)
+        }
+        each(file, text, /\b(id|kotlin)\s*\(?\s*["']([\w.-]+)["']\s*\)?\s*\.?version\s*\(?\s*["']?(${VERSION}|${REFERENCE}|[A-Za-z][\w.]*)/) {
+            add('plugin', (it.group(1) == 'kotlin' ? 'org.jetbrains.kotlin.' : '') + it.group(2), it, 3)
+        }
+    }
+
+    private void readCatalog(File file, String text) {
+        def versions = [:]
+        def entries = []
+        String section = ''
+        int offset = 0
+        text.split('(?<=\n)').each { line ->
+            def header = line =~ /^\s*\[([\w-]+)\]/
+            def entry = line =~ /^\s*([\w.-]+)\s*=\s*(.+)/
+            if (header.find()) {
+                section = header.group(1)
+            } else if (entry.find() && section == 'versions') {
+                def value = line =~ /=\s*["'](${VERSION})["']/
+                if (value.find()) {
+                    versions[entry.group(1)] = [offset: offset + value.start(1), version: value.group(1)]
+                }
+            } else if (entry.find(0) && section in ['libraries', 'plugins']) {
+                entries << [section: section, line: line, offset: offset]
+            }
+            offset += line.length()
+        }
+        entries.each { entry ->
+            String kind = entry.section == 'plugins' ? 'plugin' : 'dependency'
+            def value = { String key -> (entry.line =~ /\b${key}\s*=\s*["']([^"']+)["']/).with { it.find() ? it.group(1) : null } }
+            def shorthand = entry.line =~ (kind == 'plugin' ?
+                    /=\s*["']([\w.-]+):(${VERSION})["']/ : /=\s*["']([\w.-]+:[\w.-]+):(${VERSION})["']/)
+            if (shorthand.find()) {
+                declare(kind, shorthand.group(1), file, entry.offset + shorthand.start(2), shorthand.group(2))
+                return
+            }
+            String module = kind == 'plugin' ? value('id') :
+                    value('module') ?: (value('group') && value('name') ? "${value('group')}:${value('name')}".toString() : null)
+            if (!module) {
+                return
+            }
+            String reference = value('version\\.ref')
+            def literal = entry.line =~ /\bversion\s*=\s*["'](${VERSION})["']/
+            if (reference && versions[reference]) {
+                declare(kind, module, file, versions[reference].offset, versions[reference].version, reference)
+            } else if (literal.find()) {
+                declare(kind, module, file, entry.offset + literal.start(1), literal.group(1))
+            } else if (entry.line =~ /\bversion\b/) {
+                skipped << [module: module, current: '?', reason: "version not understood in ${path(file)}".toString()]
+            }
+        }
+    }
+
+    void write(List<Map> updates) {
+        updates.groupBy { it.file }.each { file, changes ->
+            def text = new StringBuilder(texts[file])
+            changes.sort { -it.offset }.each {
+                text.replace(it.offset, it.offset + it.current.length(), it.latest)
+            }
+            file.setText(text.toString(), 'UTF-8')
+        }
+    }
+}
+
+class Updates {
+    final project
+    final String level
+    final Set<String> only
+    final Set<String> exclude
+    final boolean jdbc
+
+    Updates(project) {
+        this.project = project
+        def property = { String name -> project.gradle.startParameter.projectProperties[name] ?: '' }
+        level = property('updateLevel') ?: 'major'
+        if (!(level in Versions.LEVELS)) {
+            throw new IllegalArgumentException("updateLevel must be one of ${Versions.LEVELS.join(', ')}, not ${level}")
+        }
+        only = property('updateOnly').tokenize(', ') as Set
+        exclude = property('updateExclude').tokenize(', ') as Set
+        jdbc = property('updateJdbc') == 'true'
+    }
+
+    private Map lookup(configurations, dependencies, String notation, String current) {
+        String best = null
+        boolean seen = false
+        def configuration = configurations.detachedConfiguration(dependencies.create("${notation}:+".toString()))
+        configuration.transitive = false
+        configuration.resolutionStrategy.cacheDynamicVersionsFor(10, 'minutes')
+        configuration.resolutionStrategy.componentSelection.all { selection ->
+            String candidate = selection.candidate.version
+            seen = true
+            if (Versions.compare(candidate, current) <= 0) {
+                return
+            }
+            if (!Versions.accepts(current, candidate, level)) {
+                selection.reject('not wanted')
+            } else if (best == null || Versions.compare(candidate, best) > 0) {
+                best = candidate
+            }
+        }
+        // The failures are ignored: only the versions offered to the rule above matter.
+        def problem = null
+        try {
+            configuration.incoming.resolutionResult.allDependencies.each {
+                if (it.hasProperty('failure')) {
+                    problem = it.failure.message
+                }
+            }
+        } catch (Exception error) {
+            problem = error.message
+        }
+        return [seen: seen, best: best, problem: problem]
+    }
+
+    private Map latest(Map declaration) {
+        def buildscript = project.buildscript
+        if (declaration.kind == 'plugin') {
+            String id = declaration.module
+            return lookup(buildscript.configurations, buildscript.dependencies, "${id}:${id}.gradle.plugin", declaration.current)
+        }
+        def found = lookup(project.configurations, project.dependencies, declaration.module, declaration.current)
+        return found.seen ? found : lookup(buildscript.configurations, buildscript.dependencies, declaration.module, declaration.current)
+    }
+
+    private Map wrapper(BuildFiles files) {
+        def file = new File(files.root, 'gradle/wrapper/gradle-wrapper.properties')
+        if (!file.exists() || project.gradle.startParameter.offline) {
+            return null
+        }
+        def text = file.getText('UTF-8')
+        def matcher = text =~ /(?m)^distributionUrl=.*gradle-([\d.]+)-(?:bin|all)\.zip/
+        if (!matcher.find()) {
+            return null
+        }
+        String current = matcher.group(1)
+        if (text.contains('distributionSha256Sum')) {
+            files.skipped << [module: 'gradle', current: current, reason: 'the wrapper has a checksum: update it with the wrapper task']
+            return null
+        }
+        files.texts[file] = text
+        def connection = new URL('https://services.gradle.org/versions/all').openConnection()
+        connection.connectTimeout = 10000
+        connection.readTimeout = 20000
+        def best = new JsonSlurper().parse(connection.inputStream, 'UTF-8')
+                .findAll { !it.snapshot && !it.nightly && !it.releaseNightly && !it.broken && !it.rcFor && !it.milestoneFor }
+                .collect { it.version }
+                .findAll { it ==~ /[\d.]+/ && Versions.accepts(current, it, level) }
+                .max { GradleVersion.version(it) }
+        return [kind: 'wrapper', module: 'gradle', file: file, offset: matcher.start(1), current: current, via: null,
+            line: text.substring(0, matcher.start(1)).count('\n') + 1, best: best]
+    }
+
+    private boolean wanted(List<String> modules) {
+        (!only || modules.any { it in only }) && !modules.any { it in exclude }
+    }
+
+    Map run(boolean apply) {
+        def files = new BuildFiles(project.rootDir)
+        def unresolved = []
+        def results = [:]
+        def checked = []
+        files.declarations.each { declaration ->
+            // Skipped ones stay, without a newer version, so that a variable they share does not move either.
+            if (declaration.frozen) {
+                checked << declaration + [best: null]
+                return
+            }
+            if (!jdbc && declaration.module =~ /jdbc/) {
+                files.skipped << [module: declaration.module, current: declaration.current, reason: 'JDBC driver: add -PupdateJdbc=true']
+                checked << declaration + [best: null]
+                return
+            }
+            def key = [declaration.kind, declaration.module, declaration.current]
+            def found = results.computeIfAbsent(key) { latest(declaration) }
+            if (!found.seen) {
+                unresolved << [module: declaration.module, current: declaration.current, reason: found.problem ?: 'no version found']
+            }
+            checked << declaration + [best: found.best]
+        }
+        try {
+            def gradle = wrapper(files)
+            if (gradle) {
+                checked << gradle
+            }
+        } catch (IOException error) {
+            unresolved << [module: 'gradle', current: project.gradle.gradleVersion, reason: error.toString()]
+        }
+
+        def updates = []
+        checked.groupBy { [it.file, it.offset] }.values().each { shared ->
+            def modules = shared*.module.unique()
+            // A version shared by several modules moves to one they can all take.
+            def bests = shared*.best
+            if (bests.any { it == null } || !wanted(modules)) {
+                return
+            }
+            String target = bests.min { a, b -> Versions.compare(a, b) }
+            def first = shared.first()
+            updates << [kind: first.kind, modules: modules, current: first.current, latest: target,
+                change: Versions.change(first.current, target), via: first.via,
+                file: first.file, offset: first.offset, line: first.line]
+        }
+        if (apply) {
+            files.write(updates)
+        }
+        return [
+            applied: apply,
+            level: level,
+            updates: updates.collect { it.findAll { key, value -> key != 'offset' && key != 'file' } + [file: files.path(it.file)] },
+            skipped: files.skipped.unique(),
+            unresolved: unresolved.unique(),
+        ]
+    }
+
+    static void print(Map report) {
+        println "${report.applied ? 'Applied' : 'Available'} updates (up to ${report.level}): ${report.updates.size()}"
+        report.updates.each {
+            println "  [${it.change}] ${it.modules.join(', ')}: ${it.current} -> ${it.latest}  (${it.file}:${it.line}${it.via ? ', ' + it.via : ''})"
+        }
+        [skipped: 'Skipped', unresolved: 'Not resolved'].each { key, title ->
+            if (report[key]) {
+                println "${title}: ${report[key].size()}"
+                report[key].each { println "  ${it.module}:${it.current} - ${it.reason.readLines().first()}" }
+            }
+        }
+    }
+}
+
+if (gradle.parent == null) {
+    def names = ['checkUpdates', 'applyUpdates']
+    def requested = gradle.startParameter.taskNames.any { it.tokenize(':') && it.tokenize(':').last() in names }
+    def pluginRepositories = []
+
+    if (requested) {
+        gradle.settingsEvaluated { settings ->
+            pluginRepositories.addAll(settings.pluginManagement.repositories)
+        }
+        gradle.projectsEvaluated {
+            def root = gradle.rootProject
+            root.subprojects.each { subproject ->
+                subproject.repositories.each { repository ->
+                    if (!root.repositories.findByName(repository.name)) {
+                        root.repositories.add(repository)
+                    }
+                }
+            }
+            def scriptRepositories = root.buildscript.repositories
+            pluginRepositories.each {
+                if (!scriptRepositories.findByName(it.name)) {
+                    scriptRepositories.add(it)
+                }
+            }
+            if (!pluginRepositories) {
+                scriptRepositories.gradlePluginPortal()
+            }
+            // A version published only on this computer would break the build elsewhere.
+            [root.repositories, scriptRepositories].each { repositories ->
+                repositories.removeAll(repositories.findAll { it.name.startsWith('MavenLocal') })
+            }
+        }
+        gradle.rootProject { root ->
+            names.each { name ->
+                root.tasks.register(name) { task ->
+                    group = 'help'
+                    description = name == 'checkUpdates' ?
+                            'Lists the newer versions of the dependencies, plugins and Gradle wrapper.' :
+                            'Writes the newer versions into the build files.'
+                    outputs.upToDateWhen { false }
+                    if (task.metaClass.respondsTo(task, 'notCompatibleWithConfigurationCache', String)) {
+                        notCompatibleWithConfigurationCache('reads and writes the build files')
+                    }
+                    doLast {
+                        def report = new Updates(root).run(name == 'applyUpdates')
+                        if (gradle.startParameter.projectProperties.updateFormat == 'json') {
+                            println "OVERDRIVE_UPDATES ${JsonOutput.toJson(report)}"
+                        } else {
+                            Updates.print(report)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

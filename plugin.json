@@ -1,0 +1,34 @@
+{
+  "apiVersion": 2,
+  "identifier": "gradle-updates",
+  "name": "Gradle updates",
+  "version": "1.0.0",
+  "description": "Lists and applies the newer versions of Gradle dependencies, plugins and wrapper, from a panel or by an agent.",
+  "permissions": ["tasks.read", "projects.read", "tasks.create", "process.run"],
+  "main": "main.js",
+  "contributes": {
+    "commands": [
+      {
+        "identifier": "open",
+        "title": "Gradle updates: open the panel",
+        "icon": "build"
+      }
+    ],
+    "panels": [
+      {
+        "identifier": "updates",
+        "title": "Gradle",
+        "icon": "build",
+        "entry": "panel/index.html"
+      }
+    ],
+    "contextProfiles": [
+      {
+        "identifier": "agent",
+        "name": "Gradle updates",
+        "description": "Teaches the agent to update Gradle dependencies with the script of the plugin.",
+        "instructions": "The Gradle updates plugin of Overdrive gives you an init script that finds and writes the newer versions of Gradle dependencies, plugins and wrapper. Use it rather than looking versions up or editing them by hand.\n\nThe script is `overdrive/plugins/gradle-updates/gradle/updates.init.gradle`, in the folder of application data: `$APPDATA` in Git Bash or `$env:APPDATA` in PowerShell on Windows, `~/Library/Application Support` on macOS, `~/.config` on Linux.\n\nRun it from the folder that holds `gradlew`, often `app` or `test`, once for each such folder. For example, in Git Bash on Windows:\n\n```sh\nINIT=\"$APPDATA/overdrive/plugins/gradle-updates/gradle/updates.init.gradle\"\n./gradlew -q -I \"$INIT\" checkUpdates\n./gradlew -q -I \"$INIT\" applyUpdates \"-PupdateLevel=minor\"\n```\n\n- `checkUpdates` only lists the updates; `applyUpdates` writes them into the build files.\n- `-PupdateLevel=patch|minor|major` sets the largest change allowed; the default is `major`.\n- `\"-PupdateOnly=group:name,plugin.id\"` and `\"-PupdateExclude=...\"` choose modules; the wrapper is called `gradle`. Keep the quotes.\n- `-PupdateJdbc=true` includes the JDBC drivers, skipped otherwise. Use it only when the user asks.\n- `-PupdateFormat=json` prints the report as JSON after `OVERDRIVE_UPDATES`.\n\nWhen the user asks for updates:\n\n1. Run `checkUpdates`.\n2. Apply the patch and minor updates, then run the build and the tests.\n3. Apply the major updates one at a time, building after each. Read the migration notes when one breaks, and leave it out if the fix goes beyond a small change.\n4. Never change a version frozen by a comment such as `NE PAS METTRE A JOUR`.\n5. Report what was updated, what was left out and why, and what was skipped or not resolved."
+      }
+    ]
+  }
+}

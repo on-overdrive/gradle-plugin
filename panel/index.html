@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="panel.css" />
+    <script src="/plugin-sdk/overdrive.js"></script>
+    <script src="panel.js" defer></script>
+  </head>
+  <body>
+    <div class="bar">
+      <select id="build" aria-label="Gradle build"></select>
+      <select id="level" aria-label="Largest change">
+        <option value="patch">Patch</option>
+        <option value="minor">Up to minor</option>
+        <option value="major" selected>Up to major</option>
+      </select>
+      <button type="button" id="check">Check</button>
+    </div>
+    <p id="message" role="status"></p>
+    <ul id="updates"></ul>
+    <details id="others" hidden>
+      <summary></summary>
+      <ul></ul>
+    </details>
+    <div class="bar">
+      <button type="button" id="apply" disabled>Apply the selection</button>
+      <button type="button" id="delegate" disabled>Give to an agent</button>
+    </div>
+  </body>
+</html>
