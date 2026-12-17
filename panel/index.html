@@ -4,27 +4,31 @@
     <meta charset="utf-8" />
     <link rel="stylesheet" href="panel.css" />
     <script src="/plugin-sdk/overdrive.js"></script>
+    <script src="icons.js" defer></script>
     <script src="panel.js" defer></script>
   </head>
   <body>
-    <div class="bar">
-      <select id="build" aria-label="Gradle build"></select>
-      <select id="level" aria-label="Largest change">
-        <option value="patch">Patch</option>
-        <option value="minor">Up to minor</option>
-        <option value="major" selected>Up to major</option>
-      </select>
-      <button type="button" id="check">Check</button>
-    </div>
-    <p id="message" role="status"></p>
-    <ul id="updates"></ul>
-    <details id="others" hidden>
-      <summary></summary>
-      <ul></ul>
-    </details>
-    <div class="bar">
-      <button type="button" id="apply" disabled>Apply the selection</button>
-      <button type="button" id="delegate" disabled>Give to an agent</button>
-    </div>
+    <header id="header" hidden>
+      <div class="title">
+        <button type="button" id="back" class="icon-button" hidden></button>
+        <div class="text">
+          <span id="project" class="name"></span>
+          <span id="branch" class="meta"></span>
+        </div>
+        <button type="button" id="check" class="icon-button" title="Check for updates" aria-label="Check for updates"></button>
+      </div>
+      <div class="options">
+        <div id="builds" class="segments" role="group" aria-label="Gradle build"></div>
+        <div id="levels" class="segments" role="group" aria-label="Largest change"></div>
+      </div>
+    </header>
+    <main id="content"></main>
+    <footer id="footer" hidden>
+      <p id="notice" role="status" hidden></p>
+      <div class="actions">
+        <button type="button" id="delegate" class="button">Give to an agent</button>
+        <button type="button" id="apply" class="button primary"></button>
+      </div>
+    </footer>
   </body>
 </html>

@@ -13,7 +13,9 @@ plugins and approve the permissions in Settings → Plugins.
 ## Use
 
 - **Panel**: the Gradle tab of the side panel, or _Gradle updates: open the
-  panel_ in the palette. Check, choose, apply. Major updates start unchecked.
+  panel_ in the palette. It follows the task on screen; when that task has no
+  Gradle build, it lists your projects that have one. Check, choose, apply.
+  Major updates start unchecked.
 - **Give to an agent**: starts a task whose agent applies the updates and
   builds after each major one.
 - **Context profile**: choose _Gradle updates_ when you create a task, and its
