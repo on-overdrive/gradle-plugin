@@ -13,9 +13,13 @@ plugins and approve the permissions in Settings → Plugins.
 ## Use
 
 - **Panel**: the Gradle tab of the side panel, or _Gradle updates: open the
-  panel_ in the palette. It follows the task on screen; when that task has no
-  Gradle build, it lists your projects that have one. Check, choose, apply.
-  Major updates start unchecked.
+  panel_ in the palette. It follows the task on screen. Check, choose,
+  apply, for one Gradle build or all of them. Major updates start unchecked.
+- **Auto**: takes every update, majors included, then compiles and runs the
+  unit tests. When they fail, the updates are halved until the breaking ones
+  are found and left out. A build named `test`, or without `src/main`, is only
+  compiled, since its tests call a running application. Do not edit the build
+  files meanwhile: they are restored from a copy after each failure.
 - **Give to an agent**: starts a task whose agent applies the updates and
   builds after each major one.
 - **Context profile**: choose _Gradle updates_ when you create a task, and its

@@ -321,7 +321,7 @@ class Updates {
         def best = new JsonSlurper().parse(connection.inputStream, 'UTF-8')
                 .findAll { !it.snapshot && !it.nightly && !it.releaseNightly && !it.broken && !it.rcFor && !it.milestoneFor }
                 .collect { it.version }
-                .findAll { it ==~ /[\d.]+/ && Versions.accepts(current, it, level) }
+                .findAll { it ==~ /[\d.]+/ && Versions.compare(it, current) > 0 && Versions.accepts(current, it, level) }
                 .max { GradleVersion.version(it) }
         return [kind: 'wrapper', module: 'gradle', file: file, offset: matcher.start(1), current: current, via: null,
             line: text.substring(0, matcher.start(1)).count('\n') + 1, best: best]
@@ -383,6 +383,8 @@ class Updates {
         return [
             applied: apply,
             level: level,
+            // The tests of a build without production code, or named test, call a running application.
+            testable: project.rootDir.name != 'test' && project.allprojects.any { new File(it.projectDir, 'src/main').directory },
             updates: updates.collect { it.findAll { key, value -> key != 'offset' && key != 'file' } + [file: files.path(it.file)] },
             skipped: files.skipped.unique(),
             unresolved: unresolved.unique(),

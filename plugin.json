@@ -2,7 +2,7 @@
   "apiVersion": 2,
   "identifier": "gradle-updates",
   "name": "Gradle updates",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Lists and applies the newer versions of Gradle dependencies, plugins and wrapper, from a panel or by an agent.",
   "permissions": ["tasks.read", "projects.read", "tasks.create", "process.run"],
   "main": "main.js",

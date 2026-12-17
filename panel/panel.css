@@ -83,9 +83,7 @@ header {
   color: var(--color-text-muted);
 }
 .title .name,
-.title .meta,
-.project .name,
-.project .meta {
+.title .meta {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -149,9 +147,6 @@ header {
   opacity: 0.5;
   cursor: default;
 }
-#back svg {
-  transform: rotate(180deg);
-}
 .button {
   height: 28px;
   padding: 0 var(--space-5, 12px);
@@ -210,11 +205,14 @@ main {
   color: var(--color-text-muted);
   text-align: center;
 }
-.message h2,
-.intro h2 {
+.message h2 {
   color: var(--color-text-strong);
   font-size: var(--text-md, 14px);
   font-weight: 600;
+}
+.message.short {
+  min-height: 0;
+  padding: var(--space-7, 24px) 0;
 }
 .message p {
   max-width: 340px;
@@ -240,15 +238,12 @@ main {
   overflow-wrap: anywhere;
   user-select: text;
 }
-.intro {
-  margin-bottom: var(--space-5, 12px);
-  color: var(--color-text-muted);
-}
 .group + .group {
   margin-top: var(--space-6, 16px);
 }
 .group-title {
   display: flex;
+  font-size: inherit;
   align-items: flex-start;
   gap: 10px;
   margin-bottom: var(--space-2, 4px);
@@ -284,12 +279,10 @@ main {
   background: transparent;
   text-align: left;
 }
-label.row,
-button.row {
+label.row {
   cursor: pointer;
 }
-label.row:hover,
-button.row:hover {
+label.row:hover {
   background: var(--color-hover);
 }
 .row .name,
@@ -303,13 +296,6 @@ button.row:hover {
 .versions strong {
   color: var(--color-text-strong);
   font-weight: 600;
-}
-.project {
-  align-items: center;
-}
-.project > svg {
-  flex: none;
-  color: var(--color-text-subtle);
 }
 details {
   margin-top: var(--space-6, 16px);
